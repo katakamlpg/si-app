@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>SiliconVault | B2B Firmware & Diagnostics Exchange</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="bg-slate-900 text-slate-100 min-h-screen font-sans">
+    <!-- Top Navbar -->
+    <header
+      class="border-b border-slate-700 bg-slate-800 px-8 py-4 flex justify-between items-center"
+    >
+      <div>
+        <span class="text-xl font-bold tracking-wider text-blue-400"
+          >SILICONVAULT</span
+        >
+        <span class="ml-3 text-xs bg-slate-700 text-slate-300 px-2 py-1 rounded"
+          >CONFIDENTIAL B2B PORTAL</span
+        >
+      </div>
+      <!-- Persona Switcher (Simulates SSO / API Gateway Auth Headers) -->
+      <div class="flex items-center space-x-4 text-sm">
+        <label class="text-slate-400">Simulate Session Role:</label>
+        <select
+          id="personaSelect"
+          onchange="loadFiles()"
+          class="bg-slate-900 border border-slate-600 rounded px-3 py-1.5 text-slate-200"
+        >
+          <option value="eng|INTERNAL_ENGINEER|internal">
+            Internal Release Engineer (Full Access)
+          </option>
+          <option value="cisco_admin|B2B_CUSTOMER|client-cisco-hw">
+            B2B Customer: Cisco Hardware Ops (Tenant: client-cisco-hw)
+          </option>
+          <option value="auto_oem|B2B_CUSTOMER|client-automotive-oem">
+            B2B Customer: Automotive OEM (Tenant: client-automotive-oem)
+          </option>
+        </select>
+      </div>
+    </header>
+
+    <main class="max-w-6xl mx-auto p-8 space-y-8">
+      <!-- Upload Panel (Visible only to Internal Engineers) -->
+      <section
+        id="uploadPanel"
+        class="bg-slate-800 border border-slate-700 rounded-lg p-6"
+      >
+        <h2 class="text-lg font-semibold mb-4 text-blue-300">
+          Publish New Firmware / Diagnostic Package
+        </h2>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <input
+            id="filename"
+            type="text"
+            placeholder="Filename (e.g. fw_asic_v3.1.bin)"
+            class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm"
+          />
+          <select
+            id="targetTenant"
+            class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm"
+          >
+            <option value="client-cisco-hw">
+              Target Client: Cisco Hardware (client-cisco-hw)
+            </option>
+            <option value="client-automotive-oem">
+              Target Client: Automotive OEM (client-automotive-oem)
+            </option>
+          </select>
+          <input
+            id="notes"
+            type="text"
+            placeholder="Release Notes / ECN Reference"
+            class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm"
+          />
+        </div>
+        <button
+          onclick="publishPackage()"
+          class="mt-4 bg-blue-600 hover:bg-blue-500 text-white px-5 py-2 rounded text-sm font-medium"
+        >
+          Generate S3 Presigned Upload & Register in DynamoDB
+        </button>
+        <p id="uploadStatus" class="mt-2 text-xs text-emerald-400 hidden"></p>
+      </section>
+
+      <!-- File List Table -->
+      <section class="bg-slate-800 border border-slate-700 rounded-lg p-6">
+        <div class="flex justify-between items-center mb-4">
+          <h2 class="text-lg font-semibold text-slate-200">
+            Authorized File Packages (DynamoDB Metadata)
+          </h2>
+          <button
+            onclick="loadFiles()"
+            class="text-xs bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded"
+          >
+            Refresh
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="border-b border-slate-700 text-slate-400">
+              <tr>
+                <th class="py-2">Filename</th>
+                <th class="py-2">Tenant ID</th>
+                <th class="py-2">SHA-256 Checksum</th>
+                <th class="py-2">Downloads</th>
+                <th class="py-2">Action</th>
+              </tr>
+            </thead>
+            <tbody
+              id="fileTableBody"
+              class="divide-y divide-slate-700/50"
+            ></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      function getHeaders() {
+        const [user, role, tenant] = document
+          .getElementById("personaSelect")
+          .value.split("|");
+        document.getElementById("uploadPanel").style.display =
+          role === "INTERNAL_ENGINEER" ? "block" : "none";
+        return {
+          "Content-Type": "application/json",
+          "X-User-ID": user,
+          "X-User-Role": role,
+          "X-Tenant-ID": tenant,
+        };
+      }
+
+      async function publishPackage() {
+        const filename =
+          document.getElementById("filename").value || "fw_image_v1.0.bin";
+        const target_tenant_id = document.getElementById("targetTenant").value;
+        const release_notes =
+          document.getElementById("notes").value ||
+          "Production silicon release";
+        const dummySha256 =
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+        const res = await fetch("/api/v1/files/upload-init", {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify({
+            filename,
+            target_tenant_id,
+            file_size_bytes: 10485760,
+            sha256_checksum: dummySha256,
+            retention_days: 7,
+            release_notes,
+          }),
+        });
+        const data = await res.json();
+        const statusEl = document.getElementById("uploadStatus");
+        statusEl.textContent = `Registered File ID: ${data.file_id} | S3 Presigned PUT URL Generated.`;
+        statusEl.classList.remove("hidden");
+        loadFiles();
+      }
+
+      async function loadFiles() {
+        const tbody = document.getElementById("fileTableBody");
+        tbody.innerHTML =
+          '<tr><td colspan="5" class="py-4 text-slate-400">Loading from DynamoDB...</td></tr>';
+        const res = await fetch("/api/v1/files", { headers: getHeaders() });
+        const files = await res.json();
+        if (!Array.isArray(files) || files.length === 0) {
+          tbody.innerHTML =
+            '<tr><td colspan="5" class="py-4 text-slate-500">No files available for this tenant context.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = files
+          .map(
+            (f) => `
+        <tr>
+          <td class="py-3 font-medium text-white">${f.filename}<div class="text-xs text-slate-400">${f.release_notes || ""}</div></td>
+          <td class="py-3"><span class="bg-slate-700 px-2 py-0.5 rounded text-xs">${f.target_tenant_id}</span></td>
+          <td class="py-3 font-mono text-xs text-slate-400">${f.sha256_checksum.substring(0, 16)}...</td>
+          <td class="py-3">${f.download_count}</td>
+          <td class="py-3">
+            <button onclick="downloadFile('${f.file_id}')" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1 rounded text-xs">
+              Get Presigned Download
+            </button>
+          </td>
+        </tr>
+      `,
+          )
+          .join("");
+      }
+
+      async function downloadFile(fileId) {
+        const res = await fetch(`/api/v1/files/${fileId}/download`, {
+          headers: getHeaders(),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          alert(
+            `Audit Logged in DynamoDB!\n\nS3 Presigned URL Generated (Valid 15m):\n${data.download_url}`,
+          );
+          loadFiles();
+        } else {
+          alert(`Error: ${data.detail}`);
+        }
+      }
+
+      loadFiles();
+    </script>
+  </body>
+</html>

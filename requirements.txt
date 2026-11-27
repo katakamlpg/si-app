@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+boto3
+botocore
+pydantic
+pydantic-settings
+prometheus-client
+python-json-logger
+pytest
+httpx
